@@ -24,7 +24,7 @@ import java.util.*;
 public class AnnotationLoader {
 
     private final ClassLookup lookup;
-    private final boolean ignoreMissing;
+    private final boolean ignoreMissingClasses;
     private final Map<Class<? extends Annotation>, List<Annotation>> annotations = new LinkedHashMap<>();
     private final Map<Class<? extends Annotation>, List<Annotation>> invisibleAnnotations = new LinkedHashMap<>();
 
@@ -32,17 +32,17 @@ public class AnnotationLoader {
         this(ClassLookup.DEFAULT);
     }
 
-    public AnnotationLoader(boolean ignoreMissing) {
-        this(ClassLookup.DEFAULT, ignoreMissing);
+    public AnnotationLoader(boolean ignoreMissingClasses) {
+        this(ClassLookup.DEFAULT, ignoreMissingClasses);
     }
 
     public AnnotationLoader(ClassLookup lookup) {
         this(lookup, false);
     }
 
-    public AnnotationLoader(ClassLookup lookup, boolean ignoreMissing) {
+    public AnnotationLoader(ClassLookup lookup, boolean ignoreMissingClasses) {
         this.lookup = lookup;
-        this.ignoreMissing = ignoreMissing;
+        this.ignoreMissingClasses = ignoreMissingClasses;
     }
 
     /**
@@ -207,11 +207,12 @@ public class AnnotationLoader {
             return AnnotationParser.newVisitor(
                     delegate,
                     lookup,
+                    ignoreMissingClasses,
                     descriptor,
                     value -> addToMap(value, visible)
             );
         } catch (AnnotationParseException ex) {
-            if (!ignoreMissing) {
+            if (!ignoreMissingClasses) {
                 throw ex;
             }
             return null;

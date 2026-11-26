@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import static java.util.Objects.requireNonNull;
 import static net.covers1624.quack.util.SneakyUtils.unsafeCast;
 
 /**
@@ -32,7 +33,13 @@ import static net.covers1624.quack.util.SneakyUtils.unsafeCast;
 @Requires ("org.ow2.asm:asm")
 public abstract class AnnotationParser extends AnnotationVisitor {
 
+    @Deprecated
+    @ScheduledForRemoval (inVersion = "0.5")
     protected final ClassLookup abstractions;
+    protected final ClassLookup classLookup;
+    protected final boolean ignoreMissingClasses;
+
+    protected boolean hasMissingClasses;
 
     @Deprecated
     @ScheduledForRemoval (inVersion = "0.5")
@@ -40,9 +47,17 @@ public abstract class AnnotationParser extends AnnotationVisitor {
         this(null, abstractions);
     }
 
+    @Deprecated
+    @ScheduledForRemoval (inVersion = "0.5")
     protected AnnotationParser(@Nullable AnnotationVisitor delegate, ClassLookup abstractions) {
+        this(delegate, abstractions, false);
+    }
+
+    protected AnnotationParser(@Nullable AnnotationVisitor delegate, ClassLookup classLookup, boolean ignoreMissingClasses) {
         super(Opcodes.ASM9, delegate);
-        this.abstractions = abstractions;
+        this.abstractions = classLookup;
+        this.classLookup = classLookup;
+        this.ignoreMissingClasses = ignoreMissingClasses;
     }
 
     /**
@@ -73,13 +88,31 @@ public abstract class AnnotationParser extends AnnotationVisitor {
      * @return The {@link AnnotationVisitor} implementation.
      */
     public static AnnotationParser newVisitor(@Nullable AnnotationVisitor delegate, ClassLookup lookup, String desc, Consumer<Annotation> cons) throws AnnotationParseException {
+        return requireNonNull(newVisitor(delegate, lookup, false, desc, cons));
+    }
+
+    /**
+     * Create a visitor.
+     * <p>
+     * The visitor when piped annotation data will provide the loaded annotation object
+     * and the class it was loaded from via the provided consumer.
+     *
+     * @param delegate             The AnnotationVisitor to delegate calls to.
+     * @param lookup               The class lookup.
+     * @param desc                 The descriptor of the annotation.
+     * @param ignoreMissingClasses If the annotation should be skipped if any classes it references are missing.
+     * @param cons                 The consumer to accept the parsed annotations.
+     * @return The {@link AnnotationVisitor} implementation.
+     */
+    public static @Nullable AnnotationParser newVisitor(@Nullable AnnotationVisitor delegate, ClassLookup lookup, boolean ignoreMissingClasses, String desc, Consumer<Annotation> cons) throws AnnotationParseException {
         Class<? extends Annotation> clazz;
         try {
             clazz = lookup.getAnnotationClass(Type.getType(desc));
         } catch (Throwable ex) {
+            if (ignoreMissingClasses) return null;
             throw new AnnotationParseException("Failed to load annotation.", ex);
         }
-        return new AnnotationParser(delegate, lookup) {
+        return new AnnotationParser(delegate, lookup, ignoreMissingClasses) {
 
             private final Map<String, Object> values = new HashMap<>();
 
@@ -92,6 +125,8 @@ public abstract class AnnotationParser extends AnnotationVisitor {
             @Override
             public void visitEnd() {
                 super.visitEnd();
+                if (hasMissingClasses) return;
+
                 cons.accept(
                         (Annotation) Proxy.newProxyInstance(
                                 clazz.getClassLoader(),
@@ -112,7 +147,12 @@ public abstract class AnnotationParser extends AnnotationVisitor {
             try {
                 value = abstractions.getClass((Type) value);
             } catch (ClassNotFoundException ex) {
-                throw new AnnotationParseException("Failed to load Type value.", ex);
+                if (ignoreMissingClasses) {
+                    hasMissingClasses = true;
+                    return;
+                }
+
+                throw new AnnotationParseException("Failed to load Type value. " + value, ex);
             }
         }
         visitValue(name, value);
@@ -125,9 +165,11 @@ public abstract class AnnotationParser extends AnnotationVisitor {
         try {
             // Thanks Java, must use raw explicit here..
             visitValue(name, Enum.<Enum>valueOf(abstractions.getEnumClass(Type.getType(descriptor)), value));
-        } catch (AnnotationParseException ex) {
-            throw ex;
-        } catch (Throwable ex) {
+        } catch (ClassNotFoundException ex) {
+            if (ignoreMissingClasses) {
+                hasMissingClasses = true;
+                return;
+            }
             throw new AnnotationParseException("Failed to parse enum constant " + value + " for " + descriptor, ex);
         }
     }
